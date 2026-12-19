@@ -34,7 +34,7 @@
       </div>
 
       <div class="opts" role="group" aria-label="Formato">
-        <button class="opt" data-q="original" style="grid-column: 1/-1">MP4 do Medal</button>
+        <button class="opt" data-q="original" style="grid-column: 1/-1">MP4 do Medal (com marca)</button>
         <button class="opt" data-q="1080">1080p</button>
         <button class="opt" data-q="720">720p</button>
         <button class="opt" data-q="480">480p</button>
@@ -49,6 +49,18 @@
         </div>
       </div>
     </section>
+
+      <details id="medal-clean" class="medal-clean" hidden>
+        <summary>Sem marca d’água</summary>
+        <div class="medal-clean-body">
+          <p><strong>Seu clipe está no PC?</strong> No Medal, clique com o botão direito no clipe e escolha <b>Abrir local do arquivo</b>. Selecione o vídeo original abaixo para salvar uma cópia.</p>
+          <label for="medal-local" class="medal-action">Escolher vídeo original</label>
+          <input id="medal-local" type="file" accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi">
+          <p id="medal-online"><strong>Só tem o link?</strong> O Medal libera a versão sem marca apenas para o autor com Premium. Para clipes de outras pessoas, a versão oficial mantém a marca.</p>
+          <a id="medal-open" href="https://medal.tv/" target="_blank" rel="noopener noreferrer">Abrir clipe no Medal para exportar</a>
+          <p id="medal-copy-status" aria-live="polite"></p>
+        </div>
+      </details>
 
     <section id="history" class="history" hidden>
       <div class="history-head">

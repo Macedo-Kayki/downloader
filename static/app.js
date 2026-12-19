@@ -7,6 +7,33 @@ const NAMES = { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok", tw
 let current = null;
 let busy = false;
 
+const medalClean = $("medal-clean"), medalLocal = $("medal-local");
+const medalClip = (value) => /^https:\/\/(?:www\.)?medal\.tv\/(?:games\/[\w-]+\/)?clips\/[\w-]+\/?(?:[?#]\S*)?$/.test(value || "");
+function updateMedalClean(url) {
+  const isClip = medalClip(url);
+  medalClean.hidden = !isClip;
+  medalClean.open = false;
+  $("medal-copy-status").textContent = "";
+  if (isClip) {
+    const clean = new URL(url);
+    clean.search = clean.hash = "";
+    $("medal-open").href = clean.href;
+  }
+}
+
+medalLocal.addEventListener("change", () => {
+  const video = medalLocal.files[0];
+  medalLocal.value = "";
+  if (!video) return;
+  if (!video.size || !/\.(mp4|m4v|mov|mkv|webm|avi)$/i.test(video.name)) {
+    $("medal-copy-status").textContent = "Escolha um arquivo de vídeo válido."; return;
+  }
+  const href = URL.createObjectURL(video);
+  saveFile(href, video.name);
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  $("medal-copy-status").textContent = "Cópia enviada para os downloads do navegador. O arquivo não foi alterado.";
+});
+
 const duration = (s) => {
   if (!s) return "";
   s = Math.round(s);
@@ -52,6 +79,7 @@ form.addEventListener("submit", async (e) => {
   if (busy || !input.value.trim()) return;
   error("");
   result.hidden = true;
+  updateMedalClean(input.value.trim());
   progress.hidden = true;
   go.textContent = "Buscando…";
   setBusy(true);
@@ -91,6 +119,7 @@ function show(info) {
     b.title = ok ? "" : b.dataset.q === "mp3" ? "esse vídeo não tem áudio" : "não disponível nesse vídeo";
   });
   result.hidden = false;
+  updateMedalClean(info.platform === "medal" ? current.url : "");
 }
 
 opts.forEach((b) => b.addEventListener("click", () => download(b.dataset.q)));

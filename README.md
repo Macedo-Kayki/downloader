@@ -8,6 +8,8 @@ Site local para baixar vídeos de:
 - **Twitter / X**
 - **Medal** (Microsoft Edge no Windows). Cole https://medal.tv/games/valorant/clips/jTBFnLKdLy15K ou um link /clips/ e escolha **MP4 do Medal**. O programa usa uma sessão temporária sem login e mantém o arquivo oferecido pelo [menu oficial](https://support.medal.tv/support/solutions/articles/48000922113), inclusive marcas do autor. Se o menu não oferecer download, a operação para.
 
+**Medal sem marca:** o downloader não remove marcas do vídeo. No painel **Sem marca d’água**, copie o original que você gravou, direto do PC, sem enviá-lo ao servidor. Se só tiver o link, abra o clipe no Medal para usar a exportação oficial sem marca (somente o autor com Premium). [Regras de marca d’água do Medal](https://support.medal.tv/support/solutions/articles/48000959998/).
+
 Formatos disponíveis nas demais plataformas:
 
 | Opção | O que faz |

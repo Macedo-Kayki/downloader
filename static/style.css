@@ -281,3 +281,12 @@ input, button { font: inherit; color: inherit; }
 .h-btn svg { width: 16px; height: 16px; }
 .h-btn:disabled { opacity: .35; cursor: default; }
 .h-btn:focus-visible, .text-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.medal-clean { margin-top: 14px; border: 1px solid #ffffff30; border-radius: 14px; padding: 13px 16px; }
+.medal-clean[hidden] { display: none; }
+.medal-clean summary { cursor: pointer; font-weight: 600; }
+.medal-clean-body { display: grid; gap: 10px; margin-top: 12px; }
+.medal-clean-body p { margin: 0; line-height: 1.45; }
+.medal-clean-body a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.medal-action { font-weight: 600; }
+#medal-copy-status:empty { display: none; }
