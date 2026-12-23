@@ -1,4 +1,5 @@
 """Use only the download action in Medal's public clip menu."""
+import os
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -55,13 +56,13 @@ def medal_info(url, destination=None, progress=None):
         raise ValueError("Link de clipe inválido.")
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel="msedge")
+            browser = pw.chromium.launch(executable_path=os.environ["MEDAL_CHROME_PATH"]) if os.environ.get("MEDAL_CHROME_PATH") else pw.chromium.launch(channel="msedge")
             try:
                 title, link = official_link(browser.new_page(locale="en-US"), url)
             finally:
                 browser.close()
     except Error:
-        raise ValueError("Download indisponível no Medal. Confira o clipe e o Microsoft Edge.") from None
+        raise ValueError("Download indisponível no Medal. Confira se o menu oficial oferece download para o clipe.") from None
     if destination:
         try:
             with open_download(link) as response:

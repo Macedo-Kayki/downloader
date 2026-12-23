@@ -6,6 +6,11 @@ const opts = [...document.querySelectorAll(".opt")];
 const NAMES = { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok", twitter: "Twitter", medal: "Medal" };
 let current = null;
 let busy = false;
+let online = false;
+const config = fetch("/api/config").then(r=>r.json()).then(v=>{
+  online=!!v.online;
+  $("online-notice").hidden=!online;
+}).catch(()=>{});
 
 const medalClean = $("medal-clean"), medalLocal = $("medal-local");
 const medalClip = (value) => /^https:\/\/(?:www\.)?medal\.tv\/(?:games\/[\w-]+\/)?clips\/[\w-]+\/?(?:[?#]\S*)?$/.test(value || "");
@@ -126,6 +131,8 @@ opts.forEach((b) => b.addEventListener("click", () => download(b.dataset.q)));
 
 async function download(quality) {
   if (!current || busy) return;
+  await config;
+  if(online&&!$("media-rights").checked){error("Confirme que você tem autorização para baixar o conteúdo.");return;}
   setBusy(true);
   setActive(quality);
   progress.hidden = false;
@@ -134,11 +141,31 @@ async function download(quality) {
     const res = await fetch("/api/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: current.url, quality }),
+      body: JSON.stringify({ url: current.url, quality, rights: online && $("media-rights").checked }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
-    await poll(data.job_id, quality);
+    if(online){
+      if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.error||"O servidor não conseguiu preparar o arquivo.")}
+      const total=Number(res.headers.get("X-File-Size"))||0;
+      const disposition=res.headers.get("Content-Disposition")||"";
+      const encoded=disposition.match(/filename\*=UTF-8''(.+)$/i);
+      let filename="video."+ (quality==="mp3"?"mp3":"mp4");
+      if(encoded){try{filename=decodeURIComponent(encoded[1]);}catch{}}
+      const reader=res.body?.getReader();let bytes=0,blob;
+      if(reader){
+        const parts=[];
+        for(;;){const {value,done}=await reader.read();if(done)break;parts.push(value);bytes+=value.byteLength;setStatus(total?Math.min(100,100*bytes/total):null,"Recebendo arquivo…");}
+        if(total&&bytes!==total)throw new Error("Download incompleto. Tente novamente.");
+        blob=new Blob(parts,{type:res.headers.get("Content-Type")||"application/octet-stream"});
+      }else blob=await res.blob();
+      if(!blob.size)throw new Error("Arquivo vazio.");
+      const href=URL.createObjectURL(blob);saveFile(href,filename);setTimeout(()=>URL.revokeObjectURL(href),60000);
+      addHistory({url:current.url,info:current.info,quality,size:blob.size,at:Date.now()});
+      setStatus(100,"Pronto · "+size(blob.size),"ok");
+    }else{
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      await poll(data.job_id, quality);
+    }
   } catch (err) {
     setStatus(0, err.message || "Deu erro no download.", "err");
   } finally {
@@ -322,6 +349,7 @@ async function redownload(entry) {
   if (busy) return;
   // se o arquivo ainda está no servidor (fica 30 min), baixa direto
   try {
+    if(!entry.jobId)throw Error();
     const res = await fetch(`/api/jobs/${entry.jobId}`);
     if (res.ok && (await res.json()).status === "done") {
       saveFile(`/api/jobs/${entry.jobId}/file`);

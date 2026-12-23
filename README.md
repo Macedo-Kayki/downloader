@@ -56,3 +56,17 @@ As plataformas mudam com frequência. Quando um site parar de funcionar, atualiz
 ```
 
 Os arquivos baixados ficam temporariamente em `downloads/` e são apagados depois de 30 minutos ou quando o servidor reinicia.
+
+## Versão online (Vercel)
+
+O container mantém FFmpeg, Node e Chromium disponíveis, mas não mantém trabalhos
+em segundo plano entre requisições. O download é processado em uma única
+requisição e enviado em streaming, com limpeza do arquivo temporário ao final.
+A versão online aceita links diretos de vídeos públicos de até 12 minutos e
+100 MB; clipes do Medal continuam passando pelo menu oficial. Não são importados
+cookies ou sessões de navegadores, e conteúdo que requer login ou não tem
+download permitido deve ser aberto na plataforma original. Use apenas conteúdo
+para o qual você tem autorização.
+
+A execução local continua usando `iniciar.bat` e o fluxo anterior, sem as
+limitações específicas da hospedagem.

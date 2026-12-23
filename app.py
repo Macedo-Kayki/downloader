@@ -10,15 +10,19 @@ import subprocess
 import threading
 import time
 import uuid
+from urllib.parse import quote
+from collections import defaultdict, deque
+from online import public_link, safe_metadata, ensure_budget, cleanup_job, MAX_BYTES, MAX_DURATION
 from pathlib import Path
 from urllib.parse import urlparse
 
 import yt_dlp
 from medal import medal_info, clip_id
-from flask import Flask, abort, jsonify, request, send_file, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 
 BASE_DIR = Path(__file__).resolve().parent
-DOWNLOAD_DIR = BASE_DIR / "downloads"
+ONLINE = os.environ.get("DOWNLOADER_ONLINE") == "1"
+DOWNLOAD_DIR = Path("/tmp/downloader-jobs") if ONLINE else BASE_DIR / "downloads"
 COOKIES_FILE = BASE_DIR / "cookies.txt"
 JOB_TTL_SECONDS = 30 * 60  # arquivos ficam disponíveis por 30 minutos
 
@@ -39,6 +43,9 @@ app = Flask(__name__, static_folder="static", static_url_path="/static")
 
 jobs: dict[str, dict] = {}
 jobs_lock = threading.Lock()
+online_slot = threading.BoundedSemaphore(1)
+recent = defaultdict(deque)
+app.config["MAX_CONTENT_LENGTH"] = 4096 if ONLINE else None
 
 
 # ----------------------------------------------------------------------------
@@ -69,7 +76,9 @@ def base_opts() -> dict:
         # YouTube exige um runtime JavaScript; aceita deno ou node.
         "js_runtimes": {"deno": {}, "node": {}},
     }
-    if COOKIES_FILE.exists():
+    if ONLINE:
+        opts.update({"socket_timeout": 15, "retries": 1, "fragment_retries": 1, "max_filesize": MAX_BYTES, "allowed_extractors": ["youtube", "Instagram", "TikTok", "Twitter"], "cachedir": False, "js_runtimes": {"node": {}}})
+    elif COOKIES_FILE.exists():
         opts["cookiefile"] = str(COOKIES_FILE)
     elif COOKIES_FROM_BROWSER:
         opts["cookiesfrombrowser"] = (COOKIES_FROM_BROWSER,)
@@ -167,7 +176,7 @@ def probe_streams(path: Path) -> dict:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries",
          "stream=codec_type,codec_name,profile,pix_fmt", "-of", "json", str(path)],
-        capture_output=True, text=True)
+        capture_output=True, text=True, timeout=20 if ONLINE else None)
     if out.returncode != 0:
         raise RuntimeError(f"ffprobe não conseguiu ler o arquivo: {out.stderr.strip()[:200]}")
     result = {}
@@ -207,7 +216,7 @@ def make_compatible(path: Path, convert_video: bool, convert_audio: bool) -> Pat
     else:
         cmd += ["-c:a", "copy"]
     cmd += ["-movflags", "+faststart", str(out)]
-    subprocess.run(cmd, check=True, capture_output=True)
+    subprocess.run(cmd, check=True, capture_output=True, timeout=100 if ONLINE else None)
     path.unlink()
     final = path.with_suffix(".mp4")
     out.rename(final)
@@ -232,6 +241,12 @@ def friendly_error(exc: Exception, platform: str | None) -> str:
     msg = re.sub(r"\x1b\[[0-9;]*m", "", str(exc))
     msg = msg.replace("ERROR: ", "")
     low = msg.lower()
+    if ONLINE:
+        if "login" in low or "cookies" in low or "sign in" in low or "bot" in low or "private" in low:
+            return "A plataforma exige login ou bloqueia este acesso. Use a opção oficial; a versão online não usa contas nem cookies."
+        if isinstance(exc, ValueError):
+            return msg[:220]
+        return "A plataforma não entregou o arquivo ou o processamento excedeu o limite. Confira o link e tente um vídeo menor."
     if platform == "instagram" and ("login" in low or "cookies" in low or "story" in low):
         return ("O Instagram exigiu login para este conteúdo (stories sempre exigem). "
                 "Coloque um arquivo cookies.txt da sua conta na pasta do projeto "
@@ -270,8 +285,10 @@ def run_job(job_id: str, url: str, quality: str, platform: str):
     job_dir = DOWNLOAD_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     stage = {"n": 0}
+    started = time.monotonic()
 
     def hook(d):
+        if ONLINE: ensure_budget(job_dir, started)
         if d["status"] == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             done = d.get("downloaded_bytes") or 0
@@ -291,8 +308,11 @@ def run_job(job_id: str, url: str, quality: str, platform: str):
         update_job(job_id, status="analyzing")
         if platform == "medal":
             final = job_dir / f"Medal-{clip_id(url)}.mp4"
-            medal_info(url, final, lambda pct: update_job(
-                job_id, status="downloading", progress=pct))
+            def medal_progress(pct):
+                if ONLINE: ensure_budget(job_dir, started)
+                update_job(job_id, status="downloading", progress=pct)
+            medal_info(url, final, medal_progress)
+            if ONLINE: ensure_budget(job_dir, started)
             if "video" not in probe_streams(final):
                 raise ValueError("Arquivo do Medal sem vídeo.")
             update_job(job_id, status="done", progress=100, file=str(final),
@@ -323,6 +343,8 @@ def run_job(job_id: str, url: str, quality: str, platform: str):
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False, process=False)
             if info.get("_type") in ("url", "url_transparent"):
+                if ONLINE and not public_link(info["url"],detect_platform(info["url"])):
+                    raise ValueError("Destino não suportado na versão online.")
                 info = ydl.extract_info(info["url"], download=False, process=False)
             if info.get("_type") == "playlist":
                 entries = [e for e in (info.get("entries") or []) if e]
@@ -330,6 +352,7 @@ def run_job(job_id: str, url: str, quality: str, platform: str):
                     raise yt_dlp.utils.DownloadError("Nenhum vídeo encontrado no link.")
                 info = entries[0]
 
+            if ONLINE: safe_metadata(info)
             dedupe_format_ids(info)
             if quality == "mp3":
                 if not audio_available(info):
@@ -356,6 +379,7 @@ def run_job(job_id: str, url: str, quality: str, platform: str):
             if conv_video or conv_audio:
                 update_job(job_id, status="converting")
                 final = make_compatible(final, conv_video, conv_audio)
+        if ONLINE: ensure_budget(job_dir, started)
         update_job(job_id, status="done", progress=100, file=str(final),
                    filename=final.name, size=final.stat().st_size,
                    resolution=resolution)
@@ -383,16 +407,47 @@ def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
+@app.get("/api/config")
+def api_config():
+    return jsonify(online=ONLINE, max_bytes=MAX_BYTES if ONLINE else None, max_duration=MAX_DURATION if ONLINE else None)
+
+def online_validate(url, platform):
+    if not ONLINE:
+        return None
+    # Only calls originating in the browser UI, no cookies or browser accounts.
+    if request.headers.get("Origin") != "https://" + request.host and request.headers.get("Origin") != "http://" + request.host:
+        return jsonify(error="Origem inválida."), 403
+    if not public_link(url, platform):
+        return jsonify(error="Use um link HTTPS direto para um vídeo público. Stories e links de redirecionamento não são aceitos online."), 400
+    key = request.headers.get("x-vercel-forwarded-for", request.remote_addr or "local")
+    now = time.monotonic()
+    with jobs_lock:
+        for k in list(recent):
+            if not recent[k] or now - recent[k][-1] > 60:
+                recent.pop(k)
+        if len(recent) > 3000:
+            return jsonify(error="Servidor ocupado."), 429
+        times = recent[key]
+        if len(times) >= 8:
+            return jsonify(error="Aguarde um minuto antes de tentar novamente."), 429
+        times.append(now)
+    return None
+
 @app.post("/api/info")
 def api_info():
-    url = ((request.get_json(silent=True) or {}).get("url") or "").strip()
+    data = request.get_json(silent=True) or {}
+    url = data.get("url") if isinstance(data,dict) else None
+    url = url.strip() if isinstance(url,str) else ""
     platform = detect_platform(url)
     if not platform:
         return jsonify(error="Cole um link do YouTube, Instagram, TikTok, Twitter/X ou Medal."), 400
+    rejected = online_validate(url, platform)
+    if rejected: return rejected
     try:
         if platform == "medal":
             return jsonify(medal_info(url))
         info = extract_info(url)
+        if ONLINE: safe_metadata(info)
     except Exception as exc:  # noqa: BLE001
         return jsonify(error=friendly_error(exc, platform)), 422
 
@@ -409,7 +464,9 @@ def api_info():
 @app.post("/api/download")
 def api_download():
     data = request.get_json(silent=True) or {}
-    url = (data.get("url") or "").strip()
+    if not isinstance(data,dict): return jsonify(error="Pedido inválido."), 400
+    url = data.get("url")
+    url = url.strip() if isinstance(url,str) else ""
     quality = str(data.get("quality") or "")
     platform = detect_platform(url)
     if not platform:
@@ -417,9 +474,46 @@ def api_download():
     if quality not in (("original",) if platform == "medal" else QUALITIES):
         return jsonify(error="Qualidade inválida."), 400
 
+    rejected = online_validate(url, platform)
+    if rejected: return rejected
+    if ONLINE:
+        if data.get("rights") is not True:
+            return jsonify(error="Confirme que possui permissão para baixar este conteúdo."), 400
+        if not online_slot.acquire(blocking=False):
+            return jsonify(error="Servidor ocupado. Tente novamente em instantes."), 429
     job_id = uuid.uuid4().hex
     with jobs_lock:
         jobs[job_id] = {"status": "queued", "progress": 0, "created": time.time()}
+    if ONLINE:
+        job_dir = DOWNLOAD_DIR / job_id
+        cleaned = False
+        def cleanup():
+            nonlocal cleaned
+            if cleaned:return
+            cleaned = True
+            cleanup_job(job_dir)
+            with jobs_lock: jobs.pop(job_id, None)
+            online_slot.release()
+        try:
+            run_job(job_id, url, quality, platform)
+            with jobs_lock: job = dict(jobs.get(job_id) or {})
+            if job.get("status") != "done":
+                cleanup()
+                return jsonify(error=job.get("error", "Download indisponível.")), 422
+            path = Path(job["file"])
+            def stream():
+                try:
+                    with path.open("rb") as src:
+                        while block := src.read(128*1024): yield block
+                finally:
+                    cleanup()
+            response = Response(stream(), mimetype="audio/mpeg" if quality=="mp3" else "video/mp4",
+                headers={"Content-Disposition": "attachment; filename*=UTF-8''"+quote(job["filename"]), "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-File-Size":str(job["size"])})
+            response.call_on_close(cleanup)
+            return response
+        except Exception:
+            cleanup()
+            return jsonify(error="Não foi possível preparar o arquivo."), 422
     threading.Thread(target=run_job, args=(job_id, url, quality, platform),
                      daemon=True).start()
     return jsonify(job_id=job_id)
@@ -427,6 +521,7 @@ def api_download():
 
 @app.get("/api/jobs/<job_id>")
 def api_job(job_id):
+    if ONLINE: abort(404)
     with jobs_lock:
         job = jobs.get(job_id)
         if not job:
@@ -437,6 +532,7 @@ def api_job(job_id):
 
 @app.get("/api/jobs/<job_id>/file")
 def api_job_file(job_id):
+    if ONLINE: abort(404)
     with jobs_lock:
         job = dict(jobs.get(job_id) or {})
     if job.get("status") != "done":
@@ -447,7 +543,7 @@ def api_job_file(job_id):
 if __name__ == "__main__":
     shutil.rmtree(DOWNLOAD_DIR, ignore_errors=True)
     DOWNLOAD_DIR.mkdir(exist_ok=True)
-    threading.Thread(target=cleanup_loop, daemon=True).start()
+    if not ONLINE: threading.Thread(target=cleanup_loop, daemon=True).start()
 
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8765"))
