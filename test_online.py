@@ -39,9 +39,8 @@ class OnlineRouteTests(unittest.TestCase):
                 client=mod.app.test_client()
                 body={"url":"https://www.youtube.com/watch?v=12345678901","quality":"720"}
                 headers={"Origin":"http://localhost"}
-                self.assertEqual(client.post("/api/download",json=body,headers=headers).status_code,400)
                 self.assertEqual(client.post("/api/download",json={**body,"rights":True},headers={"Origin":"https://evil.test"}).status_code,403)
-                response=client.post("/api/download",json={**body,"rights":True},headers=headers)
+                response=client.post("/api/download",json=body,headers=headers)
                 self.assertEqual(response.status_code,200)
                 self.assertEqual(response.get_data(),b"synthetic")
                 response.close()

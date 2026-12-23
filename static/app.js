@@ -132,7 +132,6 @@ opts.forEach((b) => b.addEventListener("click", () => download(b.dataset.q)));
 async function download(quality) {
   if (!current || busy) return;
   await config;
-  if(online&&!$("media-rights").checked){error("Confirme que você tem autorização para baixar o conteúdo.");return;}
   setBusy(true);
   setActive(quality);
   progress.hidden = false;
@@ -141,7 +140,7 @@ async function download(quality) {
     const res = await fetch("/api/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: current.url, quality, rights: online && $("media-rights").checked }),
+      body: JSON.stringify({ url: current.url, quality }),
     });
     if(online){
       if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.error||"O servidor não conseguiu preparar o arquivo.")}

@@ -477,8 +477,6 @@ def api_download():
     rejected = online_validate(url, platform)
     if rejected: return rejected
     if ONLINE:
-        if data.get("rights") is not True:
-            return jsonify(error="Confirme que possui permissão para baixar este conteúdo."), 400
         if not online_slot.acquire(blocking=False):
             return jsonify(error="Servidor ocupado. Tente novamente em instantes."), 429
     job_id = uuid.uuid4().hex
